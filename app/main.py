@@ -1,36 +1,59 @@
-# app/main.py
-from app.db.db import get_db
-from app.db.crud import get_categories, get_books
-from app.db.models import Category  # Добавляем импорт Category
-from sqlalchemy.orm import Session
+from fastapi import FastAPI
+from sqlalchemy import text
+from app.api import books, categories
+from app.db.database import engine
+from app.db import models
 
-def main():
-    db: Session = next(get_db())
+# Создаем таблицы в базе данных
+print("Создаем таблицы в PostgreSQL...")
+try:
+    models.Base.metadata.create_all(bind=engine)
+    print("Таблицы успешно созданы!")
     
-    print("КНИГИ И КАТЕГОРИИ В БАЗЕ ДАННЫХ")
-    print("=" * 50)
-    
-    # Категории
-    categories = get_categories(db)
-    print("\nКАТЕГОРИИ:")
-    for i, cat in enumerate(categories, 1):
-        print(f"  {i}. {cat.title}")
-    
-    # Книги
-    books = get_books(db)
-    print(f"\nКНИГИ (всего {len(books)}):")
-    
-    for book in books:
-        # Получаем название категории
-        category = db.query(Category).filter(Category.id == book.category_id).first()
-        category_name = category.title if category else "Неизвестно"
+    # Тестовый запрос
+    with engine.connect() as conn:
+        result = conn.execute(text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'"))
+        table_count = result.scalar()
+        print(f"📋 Создано таблиц: {table_count}")
         
-        print(f"\n  Название: {book.title}")
-        print(f"  Описание: {book.description}")
-        print(f"  Цена: {book.price} руб.")
-        print(f"  Категория: {category_name}")
-    
-    db.close()
+except Exception as e:
+    print(f"Ошибка: {e}")
+    print("\nВозможные решения:")
+    print("1. Проверь что PostgreSQL запущен: sudo service postgresql status")
+    print("2. Проверь .env файл: cat .env")
+    print("3. Проверь подключение: psql -h localhost -U octagon -d bookdb -W")
+    raise
 
-if __name__ == "__main__":
-    main()
+# Создаем приложение FastAPI
+app = FastAPI(
+    title="Book API",
+    description="API для управления книгами и категориями",
+    version="1.0.0"
+)
+
+# Подключаем маршруты
+app.include_router(categories.router, prefix="/categories", tags=["categories"])
+app.include_router(books.router, prefix="/books", tags=["books"])
+
+# Главная страница
+@app.get("/")
+def read_root():
+    return {
+        "message": "Добро пожаловать в Book API с PostgreSQL!",
+        "database": "PostgreSQL",
+        "docs": "/docs",
+        "endpoints": {
+            "categories": "/categories",
+            "books": "/books"
+        }
+    }
+
+# Проверка работоспособности
+@app.get("/health")
+def health_check():
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {"status": "OK", "database": "connected"}
+    except Exception as e:
+        return {"status": "WARNING", "database": "disconnected", "error": str(e)}
